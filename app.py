@@ -4,7 +4,7 @@ import sqlite3
 import os
 import config
 from main import run_scheduler
-from database import init_db
+from database import init_db, authenticate
 
 # Inicializar a Base de Dados ao abrir
 init_db()
@@ -25,15 +25,17 @@ if not st.session_state['logged_in']:
         submit = st.form_submit_button("Entrar no Sistema")
         
         if submit:
-            if user == "admin" and pw == "admin123":
+            role = authenticate(user, pw)
+            if role:
                 st.session_state['logged_in'] = True
+                st.session_state['role'] = role
                 st.rerun()
             else:
                 st.error("Credenciais incorretas. Tente novamente.")
 else:
     # --- DASHBOARD PRINCIPAL ---
     st.title("🛒 Dashboard AI Supermarket Pro")
-    st.sidebar.success(f"Ligado como: Admin")
+    st.sidebar.success(f"Ligado como: {st.session_state.get('role', 'Admin')}")
     
     if st.sidebar.button("Sair / Logout"):
         st.session_state['logged_in'] = False

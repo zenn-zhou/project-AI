@@ -16,6 +16,15 @@ def init_db():
     conn.commit()
     conn.close()
 
+def authenticate(username, password):
+    """Verifica credenciais contra a tabela users. Retorna o role ou None."""
+    conn = sqlite3.connect('supermarket.db')
+    cursor = conn.cursor()
+    cursor.execute("SELECT role FROM users WHERE username = ? AND password = ?", (username, password))
+    row = cursor.fetchone()
+    conn.close()
+    return row[0] if row else None
+
 def save_schedule_to_db(df):
     conn = sqlite3.connect('supermarket.db')
     df.to_sql('monthly_schedules', conn, if_exists='append', index=False)
