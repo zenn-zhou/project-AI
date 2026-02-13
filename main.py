@@ -3,7 +3,7 @@ import random
 import os
 import sqlite3
 from config import *
-from engine import SHIFT_TEMPLATES, validate_assignment, get_closing_limit
+from engine import SHIFT_TEMPLATES, validate_assignment, get_closing_limit, get_weekday
 
 def run_scheduler(manual_override=False):
     """
@@ -76,7 +76,7 @@ def run_scheduler(manual_override=False):
             if d in FERIADOS:
                 multiplier = HOL_MULT
                 day_type = "Feriado"
-            elif (d - 1) % 7 == 6:
+            elif get_weekday(d) == 6:
                 multiplier = SUN_MULT
                 day_type = "Domingo"
             

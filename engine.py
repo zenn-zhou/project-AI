@@ -37,9 +37,14 @@ def validate_assignment(emp, day, shift_name, staff_db, manual_override=False):
 
     return "🟢 OK"
 
+def get_weekday(day):
+    """Retorna o dia da semana real (0=Segunda ... 6=Domingo) usando o calendário."""
+    date = datetime.strptime(f"{config.CURRENT_MONTH_YEAR}-{day:02d}", '%Y-%m-%d')
+    return date.weekday()  # 0=Monday, 1=Tuesday, ..., 6=Sunday
+
 def get_closing_limit(day):
     if day in config.FERIADOS: return config.CLOSE_HOLIDAY
-    wd = (day - 1) % 7 # 0=Segunda
+    wd = get_weekday(day)
     if wd == 6: return config.CLOSE_SUNDAY
     if wd == 5: return config.CLOSE_SATURDAY
     return config.CLOSE_WEEKDAY
