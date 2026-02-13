@@ -63,8 +63,17 @@ else:
             manual_override = st.toggle("🚀 Autorizar Horas Extra (Override)", help="Ative para permitir que funcionários fiquem após o fecho da loja sem gerar erros.")
         
         with col2:
-            st.write("📈 **Métricas de Hoje**")
-            st.metric("Custo Estimado", "€1.240", "+5%")
+            st.write("📈 **Custo Mensal**")
+            report_path = 'output/Gestao_Supermercado_Real.xlsx'
+            if os.path.exists(report_path):
+                try:
+                    df_payroll = pd.read_excel(report_path, sheet_name="Folha_Pagamentos")
+                    total_cost = df_payroll['Vencimento_Mes_EUR'].sum()
+                    st.metric("Custo Total", f"€{total_cost:,.2f}")
+                except Exception:
+                    st.metric("Custo Total", "N/A")
+            else:
+                st.metric("Custo Total", "N/A", help="Execute o algoritmo para calcular")
 
         if st.button("EXECUTAR INTELIGÊNCIA ARTIFICIAL"):
             with st.spinner('A processar leis de Portugal e cobertura de setores...'):
