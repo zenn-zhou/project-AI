@@ -6,11 +6,12 @@ A supermarket staff scheduling and management system built with Python and Strea
 
 - **Login-protected dashboard** for store managers
 - **Staff data import** from Excel files into a local SQLite database
-- **Automated monthly schedule generation** with shift assignment across employees
+- **Constraint-based schedule generation** with sector coverage enforcement, consecutive day limits, and fair hour distribution
 - **Payroll calculation** with configurable base rates, Sunday (2x) and holiday (3x) multipliers
 - **Attendance sheet generation** with clock-in/out times and signature fields
 - **Excel report export** containing schedule, payroll, and attendance sheets
-- **Configurable store parameters** (closing hours, pay rates, holiday multipliers)
+- **Persistent store configuration** (closing hours, pay rates, holiday multipliers — saved to database)
+- **Hashed password authentication** against the database (SHA-256)
 
 ## Technology Stack
 
@@ -70,9 +71,11 @@ project-AI/
 
 The Streamlit dashboard and main entry point. Provides three tabs:
 
-1. **Gerar Horarios (Generate Schedules):** Runs the scheduling engine and offers the resulting Excel file for download. Includes a toggle to authorize overtime (bypasses closing-hour restrictions).
+1. **Gerar Horarios (Generate Schedules):** Runs the scheduling engine and offers the resulting Excel file for download. Includes a toggle to authorize overtime (bypasses closing-hour restrictions). Displays real total payroll cost from the last generated report.
 2. **Gestao de Staff (Staff Management):** Upload an Excel file with employee data to import into the database. Displays the current staff table.
-3. **Configuracoes de Loja (Store Configuration):** Sliders and inputs to adjust closing hours, hourly rates, and pay multipliers at runtime.
+3. **Configuracoes de Loja (Store Configuration):** Sliders and inputs to adjust closing hours, hourly rates, and pay multipliers. Changes are persisted to the database and survive restarts.
+
+Authentication is handled via the `users` database table with SHA-256 hashed passwords.
 
 ### `config.py` — Configuration Constants
 
@@ -83,12 +86,15 @@ Centralizes all operational parameters:
 - **Sector coverage:** Minimum staff requirements per department (Meat, Bread, Fish, Cashier, Stock)
 - **Calendar:** Target month/year and public holiday dates
 
-### `database.py` — Database Initialization
+### `database.py` — Database Initialization and Authentication
 
-Creates and manages the SQLite database (`supermarket.db`) with two tables:
+Creates and manages the SQLite database (`supermarket.db`) with three tables:
 
-- **`users`** — Authentication records (username, password, role). Seeds a default admin account on first run.
-- **`staff`** — Employee records (name, status, skills, contract end date, vacation days). Populated via Excel import from the dashboard.
+- **`users`** — Authentication records (username, hashed password, role). Seeds a default admin account on first run. Passwords are stored as SHA-256 hashes, with automatic migration of any legacy plaintext passwords.
+- **`staff`** — Employee records (Nome, Status, Skills, End_Date, Ferias). Populated via Excel import from the dashboard.
+- **`settings`** — Persistent key-value store for configuration overrides (closing hours, pay rates, multipliers).
+
+Also provides `authenticate()`, `save_settings()`, and `load_settings()` helper functions.
 
 ### `engine.py` — Scheduling Rules Engine
 
@@ -99,18 +105,21 @@ Defines shift templates and validates employee-shift assignments:
   1. Employee is not on vacation that day
   2. Employee's contract has not expired
   3. Shift end time does not exceed the store's closing hour for that day type (unless overtime is authorized)
-- **`get_closing_limit()`** determines the store closing hour based on day of week, accounting for holidays, Sundays, and Saturdays
+- **`get_weekday()`** computes the real day of the week using `datetime` and `config.CURRENT_MONTH_YEAR`
+- **`get_closing_limit()`** determines the store closing hour based on the actual day of the week, accounting for holidays, Sundays, and Saturdays
 
 ### `main.py` — Core Scheduler
 
-The heart of the system. `run_scheduler()` generates the full monthly schedule:
+The heart of the system. `run_scheduler()` generates the full monthly schedule using a two-phase constraint-based approach:
 
 1. Reads all staff records from the SQLite database
-2. For each of the 28 days and each active employee, determines valid shifts based on closing time and randomly selects one (including "OFF" as an option)
-3. Validates each assignment through the rules engine
-4. Calculates daily pay with applicable multipliers
-5. Aggregates per-employee payroll totals (hours worked, monthly salary)
-6. Exports a multi-sheet Excel workbook to `output/`:
+2. Dynamically determines the number of days in the month from `config.CURRENT_MONTH_YEAR` using `calendar.monthrange()`
+3. For each day, determines available employees (checking vacation, contract validity, and a 6-consecutive-day work limit)
+4. **Phase 1 — Coverage:** Assigns shifts to employees with matching skills to satisfy `MIN_COVERAGE` per sector, prioritizing those with the fewest accumulated hours
+5. **Phase 2 — Distribution:** Distributes remaining shifts fairly across available employees to balance workload
+6. Calculates daily pay with applicable multipliers (Sunday 2x, Holiday 3x)
+7. Aggregates per-employee payroll totals (hours worked, monthly salary)
+8. Exports a multi-sheet Excel workbook to `output/`:
    - **Horario** — Daily schedule (day, type, employee, shift, validation status, hours, pay)
    - **Folha_Pagamentos** — Monthly payroll summary per employee
    - **Folha_Assinaturas** — Attendance sheet with entry/exit times and signature fields
@@ -143,15 +152,16 @@ uv run create_template.py
     │ Schedule    │  │             │  │              │
     └─────────┬───┘  └──────┬──────┘  └───┬──────────┘
               │              │              │
-              │     Upload Excel ──►  SQLite  Modify config.py
-              │              │         values at runtime
+              │     Upload Excel ──►  SQLite  Save config
+              │              │         to DB (settings)
               │              │
     ┌─────────▼──────────────▼─────┐
     │      run_scheduler()         │  main.py
     │  Reads staff from SQLite     │
     │  Applies rules from engine   │
-    │  Uses rates from config      │
-    │  Assigns shifts randomly     │
+    │  Enforces MIN_COVERAGE       │
+    │  Limits consecutive days     │
+    │  Balances hours fairly       │
     │  Calculates payroll          │
     └─────────────┬────────────────┘
                   │
@@ -167,13 +177,10 @@ uv run create_template.py
 
 ## Known Limitations
 
-- **Schedule generation is random**, not optimized. Shifts are assigned via `random.choice()` — there is no constraint solver or optimization algorithm.
-- **Minimum sector coverage** (`MIN_COVERAGE` in config) is defined but not enforced during scheduling.
-- **Month length is hardcoded to 28 days** (February only).
-- **Weekday calculation** assumes the month starts on a Monday, which is rarely accurate.
-- **Configuration changes** made through the UI are not persisted to disk — they reset when the app restarts.
-- **Login is hardcoded** in `app.py` and does not query the `users` database table.
-- **Passwords are stored in plaintext** in the SQLite database.
+- **Coverage gaps on constrained days.** When mandatory rest days coincide with limited staff for a sector, some `MIN_COVERAGE` requirements may not be fully met (e.g., Saturdays with few Fish or Bread specialists available).
+- **No multi-month or annual planning.** The scheduler operates on a single month at a time. There is no carry-over of hours or rest day tracking across months.
+- **Single-user design.** The application uses a local SQLite database and is designed for a single manager. There is no multi-user concurrency or role-based access control beyond the single admin login.
+- **SHA-256 password hashing.** While an improvement over plaintext, SHA-256 without salting is not considered production-grade for password storage. A production system should use bcrypt or argon2.
 
 ## License
 
