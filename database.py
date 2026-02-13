@@ -11,6 +11,10 @@ def init_db():
     cursor.execute('''CREATE TABLE IF NOT EXISTS staff 
                       (Nome TEXT PRIMARY KEY, Status TEXT, Skills TEXT, End_Date TEXT, Ferias TEXT)''')
     
+    # Tabela de Configurações (key-value)
+    cursor.execute('''CREATE TABLE IF NOT EXISTS settings
+                      (key TEXT PRIMARY KEY, value TEXT)''')
+    
     # Criar um administrador padrão se não existir
     cursor.execute("INSERT OR IGNORE INTO users VALUES ('admin', 'admin123', 'Manager')")
     conn.commit()
@@ -24,6 +28,24 @@ def authenticate(username, password):
     row = cursor.fetchone()
     conn.close()
     return row[0] if row else None
+
+def save_settings(settings_dict):
+    """Grava configurações na tabela settings (key-value)."""
+    conn = sqlite3.connect('supermarket.db')
+    cursor = conn.cursor()
+    for key, value in settings_dict.items():
+        cursor.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, str(value)))
+    conn.commit()
+    conn.close()
+
+def load_settings():
+    """Carrega configurações da tabela settings. Retorna dict ou {} se vazio."""
+    conn = sqlite3.connect('supermarket.db')
+    cursor = conn.cursor()
+    cursor.execute("SELECT key, value FROM settings")
+    rows = cursor.fetchall()
+    conn.close()
+    return {key: value for key, value in rows}
 
 def save_schedule_to_db(df):
     conn = sqlite3.connect('supermarket.db')

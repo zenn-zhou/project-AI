@@ -4,10 +4,20 @@ import sqlite3
 import os
 import config
 from main import run_scheduler
-from database import init_db, authenticate
+from database import init_db, authenticate, save_settings, load_settings
 
 # Inicializar a Base de Dados ao abrir
 init_db()
+
+# Carregar configurações persistidas da base de dados
+saved = load_settings()
+if saved:
+    config.CLOSE_WEEKDAY = int(saved.get('CLOSE_WEEKDAY', config.CLOSE_WEEKDAY))
+    config.CLOSE_SUNDAY = int(saved.get('CLOSE_SUNDAY', config.CLOSE_SUNDAY))
+    config.CLOSE_HOLIDAY = int(saved.get('CLOSE_HOLIDAY', config.CLOSE_HOLIDAY))
+    config.HOURLY_BASE = float(saved.get('HOURLY_BASE', config.HOURLY_BASE))
+    config.SUN_MULT = float(saved.get('SUN_MULT', config.SUN_MULT))
+    config.HOL_MULT = float(saved.get('HOL_MULT', config.HOL_MULT))
 
 # Configuração da Página
 st.set_page_config(page_title="AI Supermarket Pro - Gestão", layout="wide")
@@ -121,7 +131,15 @@ else:
             config.HOL_MULT = st.number_input("Multiplicador Feriado", value=config.HOL_MULT)
 
         if st.button("Gravar Alterações"):
-            st.success("Configurações atualizadas para o próximo cálculo!")
+            save_settings({
+                'CLOSE_WEEKDAY': config.CLOSE_WEEKDAY,
+                'CLOSE_SUNDAY': config.CLOSE_SUNDAY,
+                'CLOSE_HOLIDAY': config.CLOSE_HOLIDAY,
+                'HOURLY_BASE': config.HOURLY_BASE,
+                'SUN_MULT': config.SUN_MULT,
+                'HOL_MULT': config.HOL_MULT,
+            })
+            st.success("Configurações gravadas na base de dados!")
 
 st.markdown("---")
 st.caption("AI Supermarket Pro - Sistema de Gestão Comercial v2.0")
