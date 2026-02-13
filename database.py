@@ -1,4 +1,9 @@
+import hashlib
 import sqlite3
+
+def _hash_password(password):
+    """Gera hash SHA-256 da password."""
+    return hashlib.sha256(password.encode('utf-8')).hexdigest()
 
 def init_db():
     conn = sqlite3.connect('supermarket.db')
@@ -14,16 +19,25 @@ def init_db():
     cursor.execute('''CREATE TABLE IF NOT EXISTS settings
                       (key TEXT PRIMARY KEY, value TEXT)''')
     
-    # Criar um administrador padrão se não existir
-    cursor.execute("INSERT OR IGNORE INTO users VALUES ('admin', 'admin123', 'Manager')")
+    # Criar um administrador padrão se não existir (password com hash)
+    hashed_default = _hash_password('admin123')
+    cursor.execute("INSERT OR IGNORE INTO users VALUES ('admin', ?, 'Manager')", (hashed_default,))
+    
+    # Migração: converter passwords plaintext para hash (detecta se o valor não é hex de 64 chars)
+    cursor.execute("SELECT username, password FROM users")
+    for username, pwd in cursor.fetchall():
+        if len(pwd) != 64 or not all(c in '0123456789abcdef' for c in pwd):
+            cursor.execute("UPDATE users SET password = ? WHERE username = ?", (_hash_password(pwd), username))
+    
     conn.commit()
     conn.close()
 
 def authenticate(username, password):
-    """Verifica credenciais contra a tabela users. Retorna o role ou None."""
+    """Verifica credenciais contra a tabela users (password com hash). Retorna o role ou None."""
     conn = sqlite3.connect('supermarket.db')
     cursor = conn.cursor()
-    cursor.execute("SELECT role FROM users WHERE username = ? AND password = ?", (username, password))
+    hashed = _hash_password(password)
+    cursor.execute("SELECT role FROM users WHERE username = ? AND password = ?", (username, hashed))
     row = cursor.fetchone()
     conn.close()
     return row[0] if row else None
