@@ -26,7 +26,7 @@ def validate_assignment(emp, day, shift_name, staff_db, manual_override=False):
             expiry = datetime.strptime(date_str, '%Y-%m-%d')
             curr = datetime.strptime(f"{config.CURRENT_MONTH_YEAR}-{day:02d}", '%Y-%m-%d')
             if curr > expiry: return "🔴 Erro: Contrato Expirado"
-        except:
+        except ValueError:
             pass # Se a data estiver num formato impossível, ignora para não crashar
 
     # 3. Verificar Horas Extra (Se não houver override)

@@ -113,7 +113,7 @@ else:
             current_staff = pd.read_sql_query("SELECT * FROM staff", conn)
             st.table(current_staff)
             conn.close()
-        except:
+        except Exception:
             st.warning("A base de dados de staff está vazia. Importe um ficheiro Excel.")
 
     # --- ABA 3: CONFIGURAÇÕES DE LOJA ---
