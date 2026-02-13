@@ -1,5 +1,4 @@
 import sqlite3
-import pandas as pd
 
 def init_db():
     conn = sqlite3.connect('supermarket.db')
@@ -46,8 +45,3 @@ def load_settings():
     rows = cursor.fetchall()
     conn.close()
     return {key: value for key, value in rows}
-
-def save_schedule_to_db(df):
-    conn = sqlite3.connect('supermarket.db')
-    df.to_sql('monthly_schedules', conn, if_exists='append', index=False)
-    conn.close()
