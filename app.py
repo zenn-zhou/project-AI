@@ -69,15 +69,18 @@ else:
         if st.button("EXECUTAR INTELIGÊNCIA ARTIFICIAL"):
             with st.spinner('A processar leis de Portugal e cobertura de setores...'):
                 output_path = run_scheduler(manual_override=manual_override)
-                st.success("Horário e Payroll gerados com sucesso!")
                 
-                with open(output_path, "rb") as file:
-                    st.download_button(
-                        label="📥 Baixar Relatório Gestão (Excel)",
-                        data=file,
-                        file_name="Relatorio_Supermercado_Final.xlsx",
-                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                    )
+                if output_path is None:
+                    st.error("Erro: A base de dados de staff está vazia. Importe funcionários no separador 'Gestão de Staff'.")
+                else:
+                    st.success("Horário e Payroll gerados com sucesso!")
+                    with open(output_path, "rb") as file:
+                        st.download_button(
+                            label="📥 Baixar Relatório Gestão (Excel)",
+                            data=file,
+                            file_name="Relatorio_Supermercado_Final.xlsx",
+                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                        )
 
     # --- ABA 2: GESTÃO DE STAFF & IMPORTAÇÃO ---
     with tabs[1]:
