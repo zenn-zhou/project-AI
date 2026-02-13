@@ -54,37 +54,95 @@ def run_scheduler(manual_override=False):
     payroll_summary = []
     attendance_data = []
 
-    # 4. Geração do Horário (Processamento)
+    # Estado para controlo de dias consecutivos e horas acumuladas
+    consecutive_days = {e: 0 for e in active_staff}
+    total_hours = {e: 0 for e in active_staff}
+    MAX_CONSECUTIVE_DAYS = 6
+
+    # 4. Geração do Horário (Processamento com restrições)
     year, month = map(int, CURRENT_MONTH_YEAR.split('-'))
     _, num_days = calendar.monthrange(year, month)
-    for d in range(1, num_days + 1): 
+
+    for d in range(1, num_days + 1):
+        closing = get_closing_limit(d)
+
+        # Turnos válidos para este dia (respeitando hora de fecho)
+        if manual_override:
+            valid_shifts = list(SHIFT_TEMPLATES.keys())
+        else:
+            valid_shifts = [s for s, t in SHIFT_TEMPLATES.items() if t['end'] <= closing]
+
+        # Tipo de dia e multiplicador
+        multiplier = 1.0
+        day_type = "Util"
+        if d in FERIADOS:
+            multiplier = HOL_MULT
+            day_type = "Feriado"
+        elif get_weekday(d) == 6:
+            multiplier = SUN_MULT
+            day_type = "Domingo"
+
+        # Determinar quem está disponível
+        available = []
+        unavailable_reasons = {}
         for e in active_staff:
-            closing = get_closing_limit(d)
-            options = [s for s, t in SHIFT_TEMPLATES.items() if t['end'] <= closing] + ["OFF"]
-            
-            if manual_override:
-                options = list(SHIFT_TEMPLATES.keys()) + ["OFF"]
-                
-            shift_name = random.choice(options)
-            status_flag = validate_assignment(e, d, shift_name, staff_db, manual_override)
-            
-            # Símbolos seguros para evitar a "Bola Preta" (Encoding)
-            status_symbol = status_flag.replace("🟢", "OK").replace("🔴", "ERRO")
-            
+            status = validate_assignment(e, d, valid_shifts[0] if valid_shifts else "OFF", staff_db, manual_override)
+            if "OK" in status and consecutive_days[e] < MAX_CONSECUTIVE_DAYS:
+                available.append(e)
+            else:
+                if consecutive_days[e] >= MAX_CONSECUTIVE_DAYS:
+                    unavailable_reasons[e] = "OK - Folga obrigatória"
+                else:
+                    unavailable_reasons[e] = status.replace("🟢", "OK").replace("🔴", "ERRO")
+
+        # Atribuição por cobertura mínima de setores
+        day_assignments = {}  # employee -> shift_name
+
+        if valid_shifts:
+            # Fase 1: Garantir MIN_COVERAGE por setor
+            for sector, min_count in MIN_COVERAGE.items():
+                # Funcionários disponíveis com esta skill, ordenados por menos horas
+                qualified = [e for e in available if sector in staff_db[e]['skills'] and e not in day_assignments]
+                qualified.sort(key=lambda e: total_hours[e])
+
+                assigned_count = 0
+                for e in qualified:
+                    if assigned_count >= min_count:
+                        break
+                    # Preferir Full_Day se disponível, senão o turno mais longo
+                    shift = 'Full_Day' if 'Full_Day' in valid_shifts else valid_shifts[0]
+                    day_assignments[e] = shift
+                    assigned_count += 1
+
+            # Fase 2: Distribuir turnos restantes (equidade de horas)
+            unassigned = [e for e in available if e not in day_assignments]
+            unassigned.sort(key=lambda e: total_hours[e])
+
+            for e in unassigned:
+                # Quem tem menos horas recebe turno; os restantes recebem OFF
+                # Atribuir turno a ~60% dos restantes para garantir folgas
+                if random.random() < 0.6:
+                    shift = random.choice(valid_shifts)
+                    day_assignments[e] = shift
+
+        # Registar os resultados do dia
+        for e in active_staff:
+            shift_name = day_assignments.get(e, "OFF")
+            if e in unavailable_reasons:
+                status_symbol = unavailable_reasons[e]
+            else:
+                status_symbol = "OK"
+
             h_count = SHIFT_TEMPLATES[shift_name]['work_h'] if shift_name != "OFF" else 0
-            
-            # Multiplicadores de Portugal
-            multiplier = 1.0
-            day_type = "Util"
-            if d in FERIADOS:
-                multiplier = HOL_MULT
-                day_type = "Feriado"
-            elif get_weekday(d) == 6:
-                multiplier = SUN_MULT
-                day_type = "Domingo"
-            
             daily_pay = h_count * HOURLY_BASE * multiplier
-            
+
+            # Atualizar estado
+            if shift_name != "OFF" and "OK" in status_symbol:
+                consecutive_days[e] += 1
+                total_hours[e] += h_count
+            else:
+                consecutive_days[e] = 0
+
             report_data.append({
                 "Dia": d,
                 "Tipo": day_type,
