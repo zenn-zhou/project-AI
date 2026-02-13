@@ -26,22 +26,20 @@ A supermarket staff scheduling and management system built with Python and Strea
 
 ### Prerequisites
 
-- Python 3.11 or higher
+- [uv](https://docs.astral.sh/uv/getting-started/installation/) (Python package and project manager)
 
 ### Installation
 
 ```bash
 git clone https://github.com/zenn-zhou/project-AI.git
 cd project-AI
-pip install streamlit pandas openpyxl
+uv sync
 ```
-
-> **Note:** Do not run `pip install -r requirements.txt` directly as it lists `sqlite3`, which is a Python standard library module and cannot be installed via pip.
 
 ### Running the Application
 
 ```bash
-streamlit run app.py
+uv run streamlit run app.py
 ```
 
 The app will open in your browser. Log in with the default credentials:
@@ -59,7 +57,8 @@ project-AI/
 ├── engine.py             # Scheduling rules and shift validation engine
 ├── main.py               # Core scheduler / schedule generation logic
 ├── create_template.py    # Utility to generate a sample staff Excel template
-├── requirements.txt      # Python dependencies
+├── pyproject.toml        # Project metadata and dependencies (uv)
+├── uv.lock               # Locked dependency versions
 ├── supermarket.db        # SQLite database file (created on first run)
 └── output/               # Generated Excel reports
     └── Gestao_Supermercado_Real.xlsx
@@ -121,7 +120,7 @@ The heart of the system. `run_scheduler()` generates the full monthly schedule:
 A standalone utility that creates `modelo_staff.xlsx` — a sample Excel file showing the expected format for staff data import. Contains 4 example employees with all required columns (Nome, Status, Skills, End_Date, Ferias).
 
 ```bash
-python create_template.py
+uv run create_template.py
 ```
 
 ## How It Works
