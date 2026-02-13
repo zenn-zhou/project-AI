@@ -3,7 +3,7 @@ import pandas as pd
 import random
 import os
 import sqlite3
-from config import *
+import config
 from engine import SHIFT_TEMPLATES, validate_assignment, get_closing_limit, get_weekday
 
 def run_scheduler(manual_override=False):
@@ -60,7 +60,7 @@ def run_scheduler(manual_override=False):
     MAX_CONSECUTIVE_DAYS = 6
 
     # 4. Geração do Horário (Processamento com restrições)
-    year, month = map(int, CURRENT_MONTH_YEAR.split('-'))
+    year, month = map(int, config.CURRENT_MONTH_YEAR.split('-'))
     _, num_days = calendar.monthrange(year, month)
 
     for d in range(1, num_days + 1):
@@ -75,11 +75,11 @@ def run_scheduler(manual_override=False):
         # Tipo de dia e multiplicador
         multiplier = 1.0
         day_type = "Util"
-        if d in FERIADOS:
-            multiplier = HOL_MULT
+        if d in config.FERIADOS:
+            multiplier = config.HOL_MULT
             day_type = "Feriado"
         elif get_weekday(d) == 6:
-            multiplier = SUN_MULT
+            multiplier = config.SUN_MULT
             day_type = "Domingo"
 
         # Determinar quem está disponível
@@ -100,7 +100,7 @@ def run_scheduler(manual_override=False):
 
         if valid_shifts:
             # Fase 1: Garantir MIN_COVERAGE por setor
-            for sector, min_count in MIN_COVERAGE.items():
+            for sector, min_count in config.MIN_COVERAGE.items():
                 # Funcionários disponíveis com esta skill, ordenados por menos horas
                 qualified = [e for e in available if sector in staff_db[e]['skills'] and e not in day_assignments]
                 qualified.sort(key=lambda e: total_hours[e])
@@ -134,7 +134,7 @@ def run_scheduler(manual_override=False):
                 status_symbol = "OK"
 
             h_count = SHIFT_TEMPLATES[shift_name]['work_h'] if shift_name != "OFF" else 0
-            daily_pay = h_count * HOURLY_BASE * multiplier
+            daily_pay = h_count * config.HOURLY_BASE * multiplier
 
             # Atualizar estado
             if shift_name != "OFF" and "OK" in status_symbol:
@@ -156,7 +156,7 @@ def run_scheduler(manual_override=False):
             if shift_name != "OFF" and "OK" in status_symbol:
                 t = SHIFT_TEMPLATES[shift_name]
                 attendance_data.append({
-                    "Data": f"{CURRENT_MONTH_YEAR}-{d:02d}",
+                    "Data": f"{config.CURRENT_MONTH_YEAR}-{d:02d}",
                     "Nome": e,
                     "Entrada": f"{t['start']}:00",
                     "Saída": f"{t['end']}:00",
