@@ -1,3 +1,4 @@
+import calendar
 import pandas as pd
 import random
 import os
@@ -54,7 +55,9 @@ def run_scheduler(manual_override=False):
     attendance_data = []
 
     # 4. Geração do Horário (Processamento)
-    for d in range(1, 29): 
+    year, month = map(int, CURRENT_MONTH_YEAR.split('-'))
+    _, num_days = calendar.monthrange(year, month)
+    for d in range(1, num_days + 1): 
         for e in active_staff:
             closing = get_closing_limit(d)
             options = [s for s, t in SHIFT_TEMPLATES.items() if t['end'] <= closing] + ["OFF"]

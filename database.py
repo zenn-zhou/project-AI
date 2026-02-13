@@ -7,9 +7,9 @@ def init_db():
     # Tabela de Utilizadores (Login)
     cursor.execute('''CREATE TABLE IF NOT EXISTS users 
                       (username TEXT PRIMARY KEY, password TEXT, role TEXT)''')
-    # Tabela de Staff
+    # Tabela de Staff (colunas alinhadas com o template Excel e main.py)
     cursor.execute('''CREATE TABLE IF NOT EXISTS staff 
-                      (name TEXT PRIMARY KEY, status TEXT, skills TEXT, contract_end TEXT)''')
+                      (Nome TEXT PRIMARY KEY, Status TEXT, Skills TEXT, End_Date TEXT, Ferias TEXT)''')
     
     # Criar um administrador padrão se não existir
     cursor.execute("INSERT OR IGNORE INTO users VALUES ('admin', 'admin123', 'Manager')")
