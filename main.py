@@ -1,183 +1,135 @@
-import calendar
 import pandas as pd
 import random
 import os
 import sqlite3
-import config
-from engine import SHIFT_TEMPLATES, validate_assignment, get_closing_limit, get_weekday
+import calendar
+from datetime import datetime
+from config import *
+from engine import SHIFT_TEMPLATES, validate_assignment
 
-def run_scheduler(manual_override=False):
-    """
-    Motor principal que lê da Base de Dados, otimiza e exporta.
-    """
-    print("🤖 AI Supermarket Pro: A ler Base de Dados...")
-    
-    # 1. Garantir que a pasta de saída existe
-    if not os.path.exists('output'):
-        os.makedirs('output')
-
-    # 2. Carregar Staff Real da Base de Dados (supermarket.db)
+def get_closing_limit_with_db(day, year, month):
+    """Verifica se existe uma exceção de horário na base de dados para o dia específico."""
+    data_str = f"{year}-{month:02d}-{day:02d}"
     try:
         conn = sqlite3.connect('supermarket.db')
-        # Lê a tabela 'staff' que foi criada/importada no app.py
-        df_staff = pd.read_sql_query("SELECT * FROM staff", conn)
+        cursor = conn.cursor()
+        cursor.execute("SELECT hora_fecho FROM exceptions WHERE data = ?", (data_str,))
+        res = cursor.fetchone()
         conn.close()
-    except Exception as e:
-        print(f"Erro ao ler Base de Dados: {e}")
-        return None
+        if res: 
+            return int(res[0]) # Retorna a hora de fecho da exceção
+    except: 
+        pass
+    
+    # Se não houver exceção, aplica as regras padrão do config.py
+    if day in FERIADOS: 
+        return int(CLOSE_HOLIDAY)
+    wd = calendar.weekday(year, month, day)
+    if wd == 6: 
+        return int(CLOSE_SUNDAY)
+    return int(CLOSE_WEEKDAY)
 
-    if df_staff.empty:
-        print("⚠️ Erro: A Base de Dados de staff está vazia!")
-        return None
+def run_scheduler(manual_override=False):
+    if not os.path.exists('output'): 
+        os.makedirs('output')
+    
+    # --- AUTOMATIZAÇÃO DO CALENDÁRIO ---
+    # Deteta automaticamente o mês e ano atuais
+    hoje = datetime.now()
+    year = hoje.year
+    month = hoje.month 
+    # -----------------------------------
 
-    # 3. Converter DataFrame para o formato que a IA processa
+    conn = sqlite3.connect('supermarket.db')
+    df_staff = pd.read_sql_query("SELECT * FROM staff", conn)
+    conn.close()
+
     staff_db = {}
     for _, row in df_staff.iterrows():
-        # Tratar a coluna de Férias (converter string "2,3" em lista [2, 3])
-        ferias_raw = str(row['Ferias']).lower()
-        if ferias_raw == 'none' or not ferias_raw.strip():
-            ferias_list = []
-        else:
-            # Remove espaços e limpa caracteres estranhos
-            ferias_list = [int(d.strip()) for d in ferias_raw.split(',') if d.strip().isdigit()]
-
+        f_raw = str(row['Ferias']).lower()
+        f_list = [int(d.strip()) for d in f_raw.split(',') if d.strip().isdigit()] if f_raw != 'none' else []
         staff_db[row['Nome']] = {
-            'status': row['Status'],
-            'end': None if str(row['End_Date']).lower() == 'none' else str(row['End_Date']),
-            'skills': [s.strip() for s in str(row['Skills']).split(',')],
-            'ferias': ferias_list
+            'status': row['Status'], 
+            'tipo': str(row.get('Tipo', 'FT')).upper(), # FT ou PT
+            'end': str(row['End_Date']), 
+            'ferias': f_list
         }
 
     active_staff = [e for e, info in staff_db.items() if info['status'] == 'Active']
+    num_days = calendar.monthrange(year, month)[1]
     
     report_data = []
-    payroll_summary = []
-    attendance_data = []
-
-    # Estado para controlo de dias consecutivos e horas acumuladas
-    consecutive_days = {e: 0 for e in active_staff}
-    total_hours = {e: 0 for e in active_staff}
-    MAX_CONSECUTIVE_DAYS = 6
-
-    # 4. Geração do Horário (Processamento com restrições)
-    year, month = map(int, config.CURRENT_MONTH_YEAR.split('-'))
-    _, num_days = calendar.monthrange(year, month)
+    lunch_rot = ['Full_Day_A', 'Full_Day_B', 'Full_Day_C'] # Rotação de almoços
 
     for d in range(1, num_days + 1):
-        closing = get_closing_limit(d)
-
-        # Turnos válidos para este dia (respeitando hora de fecho)
-        if manual_override:
-            valid_shifts = list(SHIFT_TEMPLATES.keys())
-        else:
-            valid_shifts = [s for s, t in SHIFT_TEMPLATES.items() if t['end'] <= closing]
-
-        # Tipo de dia e multiplicador
-        multiplier = 1.0
-        day_type = "Util"
-        if d in config.FERIADOS:
-            multiplier = config.HOL_MULT
-            day_type = "Feriado"
-        elif get_weekday(d) == 6:
-            multiplier = config.SUN_MULT
-            day_type = "Domingo"
-
-        # Determinar quem está disponível
-        available = []
-        unavailable_reasons = {}
-        for e in active_staff:
-            status = validate_assignment(e, d, valid_shifts[0] if valid_shifts else "OFF", staff_db, manual_override)
-            if "OK" in status and consecutive_days[e] < MAX_CONSECUTIVE_DAYS:
-                available.append(e)
+        # Obtém o limite de fecho real (considerando a agenda de exceções)
+        closing = int(get_closing_limit_with_db(d, year, month))
+        random.shuffle(active_staff)
+        
+        for idx, e in enumerate(active_staff):
+            emp_info = staff_db[e]
+            
+            # 1. Atribuição inicial baseada no contrato (FT faz 8h, PT faz 4h)
+            if emp_info['tipo'] == 'FT':
+                shift_choice = lunch_rot[idx % len(lunch_rot)]
             else:
-                if consecutive_days[e] >= MAX_CONSECUTIVE_DAYS:
-                    unavailable_reasons[e] = "OK - Folga obrigatória"
+                shift_choice = "Morning" if idx % 2 == 0 else "Afternoon"
+
+            # 2. BLOQUEIO DE SEGURANÇA: Se o turno ultrapassa o fecho especial, reajusta
+            while shift_choice != "OFF" and SHIFT_TEMPLATES[shift_choice]['end'] > closing and not manual_override:
+                if shift_choice in lunch_rot:
+                    shift_choice = "Morning" # Tenta encurtar para turno da manhã
                 else:
-                    unavailable_reasons[e] = status.replace("🟢", "OK").replace("🔴", "ERRO")
+                    shift_choice = "OFF" # Se nem a manhã couber, dá folga
 
-        # Atribuição por cobertura mínima de setores
-        day_assignments = {}  # employee -> shift_name
-
-        if valid_shifts:
-            # Fase 1: Garantir MIN_COVERAGE por setor
-            for sector, min_count in config.MIN_COVERAGE.items():
-                # Funcionários disponíveis com esta skill, ordenados por menos horas
-                qualified = [e for e in available if sector in staff_db[e]['skills'] and e not in day_assignments]
-                qualified.sort(key=lambda e: total_hours[e])
-
-                assigned_count = 0
-                for e in qualified:
-                    if assigned_count >= min_count:
-                        break
-                    # Preferir Full_Day se disponível, senão o turno mais longo
-                    shift = 'Full_Day' if 'Full_Day' in valid_shifts else valid_shifts[0]
-                    day_assignments[e] = shift
-                    assigned_count += 1
-
-            # Fase 2: Distribuir turnos restantes (equidade de horas)
-            unassigned = [e for e in available if e not in day_assignments]
-            unassigned.sort(key=lambda e: total_hours[e])
-
-            for e in unassigned:
-                # Quem tem menos horas recebe turno; os restantes recebem OFF
-                # Atribuir turno a ~60% dos restantes para garantir folgas
-                if random.random() < 0.6:
-                    shift = random.choice(valid_shifts)
-                    day_assignments[e] = shift
-
-        # Registar os resultados do dia
-        for e in active_staff:
-            shift_name = day_assignments.get(e, "OFF")
-            if e in unavailable_reasons:
-                status_symbol = unavailable_reasons[e]
+            # Probabilidade de folga aleatória
+            if random.random() < 0.15: 
+                shift_choice = "OFF"
+            
+            # 3. Validação final
+            status = validate_assignment(e, d, shift_choice, staff_db, closing, manual_override)
+            t = SHIFT_TEMPLATES.get(shift_choice, {'start':0, 'end':0, 'lunch':None, 'work_h':0})
+            
+            # 4. Formatação da célula (Horário + Pausa de 1h)
+            if shift_choice == "OFF":
+                celula = "FOLGA"
             else:
-                status_symbol = "OK"
-
-            h_count = SHIFT_TEMPLATES[shift_name]['work_h'] if shift_name != "OFF" else 0
-            daily_pay = h_count * config.HOURLY_BASE * multiplier
-
-            # Atualizar estado
-            if shift_name != "OFF" and "OK" in status_symbol:
-                consecutive_days[e] += 1
-                total_hours[e] += h_count
-            else:
-                consecutive_days[e] = 0
+                p_text = f"Pausa: {t['lunch'][0]}h-{t['lunch'][1]}h" if t['lunch'] else "Sem Pausa"
+                celula = f"{t['start']}:00 - {t['end']}:00\n({p_text})"
 
             report_data.append({
-                "Dia": d,
-                "Tipo": day_type,
-                "Funcionário": e,
-                "Turno": shift_name,
-                "Validação": status_symbol,
-                "Horas": h_count,
-                "Paga_Diaria_EUR": round(daily_pay, 2)
+                "Dia": d, 
+                "Data": f"{d:02d}/{month:02d}",
+                "Func": f"{e} ({emp_info['tipo']})", 
+                "Info": celula,
+                "H": t['work_h']
             })
 
-            if shift_name != "OFF" and "OK" in status_symbol:
-                t = SHIFT_TEMPLATES[shift_name]
-                attendance_data.append({
-                    "Data": f"{config.CURRENT_MONTH_YEAR}-{d:02d}",
-                    "Nome": e,
-                    "Entrada": f"{t['start']}:00",
-                    "Saída": f"{t['end']}:00",
-                    "Assinatura": "____________________"
-                })
-
-    # 5. Exportação Final
+    # --- EXPORTAÇÃO COM FORMATAÇÃO ESPAÇADA ---
     df_main = pd.DataFrame(report_data)
-    for e in active_staff:
-        emp_df = df_main[df_main['Funcionário'] == e]
-        payroll_summary.append({
-            "Funcionário": e,
-            "Total_Horas": emp_df['Horas'].sum(),
-            "Vencimento_Mes_EUR": round(emp_df['Paga_Diaria_EUR'].sum(), 2),
-            "Competências": ", ".join(staff_db[e]['skills'])
-        })
+    out = 'output/Escala_Supermercado_Final.xlsx'
+    
+    with pd.ExcelWriter(out, engine='openpyxl') as writer:
+        sem = 1
+        dias_acum = []
+        for d in range(1, num_days + 1):
+            dias_acum.append(d)
+            # Corta a semana no Domingo ou no fim do mês
+            if calendar.weekday(year, month, d) == 6 or d == num_days:
+                df_sem = df_main[df_main['Dia'].isin(dias_acum)]
+                tab = df_sem.pivot(index='Func', columns='Data', values='Info')
+                tab.to_excel(writer, sheet_name=f"Semana_{sem}")
+                
+                # Ajuste visual: colunas largas e linhas altas
+                ws = writer.sheets[f"Semana_{sem}"]
+                for col in ws.columns: 
+                    ws.column_dimensions[col[0].column_letter].width = 25
+                for row in range(2, ws.max_row + 1): 
+                    ws.row_dimensions[row].height = 50
+                
+                dias_acum, sem = [], sem + 1
+                
+        # Resumo de horas mensal
+        df_main.groupby('Func')['H'].sum().to_excel(writer, sheet_name="Resumo_Mensal")
 
-    output_path = 'output/Gestao_Supermercado_Real.xlsx'
-    with pd.ExcelWriter(output_path, engine='openpyxl') as writer:
-        df_main.to_excel(writer, sheet_name="Horario", index=False)
-        pd.DataFrame(payroll_summary).to_excel(writer, sheet_name="Folha_Pagamentos", index=False)
-        pd.DataFrame(attendance_data).to_excel(writer, sheet_name="Folha_Assinaturas", index=False)
-
-    return output_path
+    return out
